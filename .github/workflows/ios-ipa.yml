@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   unsigned-ipa:
-    runs-on: ${{ inputs.xcode_27 && 'xcode-27' || 'macos-latest' }}
+    runs-on: ${{ inputs.xcode_27 && 'xcode-27' || vars.OSMIUM_IOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - name: Check out source and native dependencies
