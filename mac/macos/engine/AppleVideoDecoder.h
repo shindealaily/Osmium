@@ -19,6 +19,9 @@
 
 namespace osmium::mobile
 {
+#if defined(OSMIUM_MOBILE_IOS)
+    class IosSoftwareVideoDecoder;
+#endif
     // Latest-frame mailbox between the decoder and the Flutter texture.
     class AppleFrameSink
     {
@@ -52,7 +55,7 @@ namespace osmium::mobile
     class AppleVideoDecoder
     {
     public:
-        AppleVideoDecoder() = default;
+        AppleVideoDecoder();
         ~AppleVideoDecoder();
 
         AppleVideoDecoder(const AppleVideoDecoder&) = delete;
@@ -90,6 +93,11 @@ namespace osmium::mobile
         bool BuildFormatLocked(uint8_t codecId, const std::vector<Nal>& units, uint16_t width, uint16_t height);
         void DestroySessionLocked();
         bool BuildSampleLocked(uint8_t codecId, const std::vector<Nal>& units, std::vector<uint8_t>& out) const;
+#if defined(OSMIUM_MOBILE_IOS)
+        uint32_t DecodeSoftwareLocked(const AssembledVideoFrame& frame, uint32_t& outDecodeTimeUs,
+                                      uint64_t* outRenderedCaptureUs);
+        std::unique_ptr<IosSoftwareVideoDecoder> m_Software;
+#endif
 
         static void SplitAnnexB(const uint8_t* data, size_t size, std::vector<Nal>& out);
         static void SplitObus(const uint8_t* data, size_t size, std::vector<Nal>& out);

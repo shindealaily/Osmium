@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
@@ -112,6 +114,9 @@ class TouchControlLayerState extends State<TouchControlLayer>
     const Offset(0.5, 0.5),
   );
   bool _precisionDragging = false;
+  int _externalMouseButtons = 0;
+  Offset _externalScrollRemainder = Offset.zero;
+  double _trackpadStartZoom = 1;
   bool _isFineMoving = false;
   Timer? _fineMoveFadeTimer;
   late final AnimationController _loupe;
@@ -303,6 +308,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
 
   @override
   void dispose() {
+    _setExternalMouseButtons(0);
     _cancelRemoteContacts();
     if (_touchPointer != null) _touchLift(TouchPhase.cancel);
     // Leaving mid-drag must not leave the host's left button held down.
@@ -609,6 +615,10 @@ class TouchControlLayerState extends State<TouchControlLayer>
 
   void _onPointerDown(PointerDownEvent e, Size viewport) {
     widget.onUserInteraction();
+    if (_isExternalMouse(e)) {
+      if (_moveExternalMouse(e, viewport)) _setExternalMouseButtons(e.buttons);
+      return;
+    }
     final nativeTouch =
         widget.controlMode == ControlMode.directTouch &&
         widget.controller.hostStatus.touchInput;
@@ -723,6 +733,10 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerMove(PointerMoveEvent e, Size viewport) {
+    if (_isExternalMouse(e)) {
+      if (_moveExternalMouse(e, viewport)) _setExternalMouseButtons(e.buttons);
+      return;
+    }
     final remote = _remoteContacts[e.pointer];
     if (remote != null) {
       if (e.pointer == _soloPointer &&
@@ -850,6 +864,10 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerUp(PointerUpEvent e, Size viewport) {
+    if (_isExternalMouse(e)) {
+      _setExternalMouseButtons(e.buttons);
+      return;
+    }
     if (_remoteContacts.containsKey(e.pointer)) {
       final tap = e.pointer == _soloPointer;
       _finishRemoteContact(
@@ -903,6 +921,10 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerCancel(PointerCancelEvent e, Size viewport) {
+    if (_isExternalMouse(e)) {
+      _setExternalMouseButtons(0);
+      return;
+    }
     if (_remoteContacts.containsKey(e.pointer)) {
       _finishRemoteContact(
         e,
@@ -929,6 +951,63 @@ class TouchControlLayerState extends State<TouchControlLayer>
       _syncZoomBadge(autoHide: true);
     }
     if (_activePointers.isEmpty) _resetSingle();
+  }
+
+  bool _isExternalMouse(PointerEvent event) =>
+      Platform.isIOS &&
+      (event.kind == PointerDeviceKind.mouse || event.kind == PointerDeviceKind.trackpad);
+
+  bool _moveExternalMouse(PointerEvent event, Size viewport) {
+    if (widget.controller.pointerCaptureActive || widget.controller.viewOnly) {
+      _externalMouseButtons = 0;
+      return false;
+    }
+    final rect = _computeVideoRect(viewport);
+    if (!rect.contains(event.localPosition) && _externalMouseButtons == 0) return false;
+    _pointAt(event.localPosition, viewport);
+    return true;
+  }
+
+  void _setExternalMouseButtons(int buttons) {
+    const codes = {
+      kPrimaryMouseButton: 1,
+      kMiddleMouseButton: 2,
+      kSecondaryMouseButton: 3,
+      kBackMouseButton: 4,
+      kForwardMouseButton: 5,
+    };
+    for (final entry in codes.entries) {
+      if (((_externalMouseButtons ^ buttons) & entry.key) != 0) {
+        widget.controller.sendMouseButton(entry.value, (buttons & entry.key) != 0);
+      }
+    }
+    _externalMouseButtons = buttons;
+  }
+
+  void _scrollExternalMouse(Offset delta) {
+    _externalScrollRemainder += delta;
+    final dx = _externalScrollRemainder.dx.truncate().clamp(-32768, 32767);
+    final dy = _externalScrollRemainder.dy.truncate().clamp(-32768, 32767);
+    if (dx == 0 && dy == 0) return;
+    _externalScrollRemainder -= Offset(dx.toDouble(), dy.toDouble());
+    widget.controller.sendMouseWheel(dx: dx, dy: dy);
+  }
+
+  void _onTrackpadUpdate(PointerPanZoomUpdateEvent event, Size viewport) {
+    if (!_isExternalMouse(event) || !_moveExternalMouse(event, viewport)) return;
+    if (widget.pinchZoomEnabled && event.scale != 1) {
+      final next = (_trackpadStartZoom * event.scale).clamp(1.0, 4.0);
+      final center = viewport.center(Offset(0, -_lift));
+      final focal = event.localPosition - center;
+      final pan = focal - (focal - _pan) * (next / _zoom);
+      setState(() {
+        _pan = _clampPan(pan, next, viewport);
+        _zoom = next;
+      });
+      _syncZoomBadge(autoHide: true);
+    } else {
+      _scrollExternalMouse(Offset(-event.panDelta.dx, event.panDelta.dy));
+    }
   }
 
   void _setRemoteContact(
@@ -1272,10 +1351,22 @@ class TouchControlLayerState extends State<TouchControlLayer>
             // Gesture surface
             Listener(
               behavior: HitTestBehavior.opaque,
+              onPointerHover: (e) {
+                if (_isExternalMouse(e)) _moveExternalMouse(e, viewport);
+              },
               onPointerDown: (e) => _onPointerDown(e, viewport),
               onPointerMove: (e) => _onPointerMove(e, viewport),
               onPointerUp: (e) => _onPointerUp(e, viewport),
               onPointerCancel: (e) => _onPointerCancel(e, viewport),
+              onPointerSignal: (e) {
+                if (e is PointerScrollEvent && _isExternalMouse(e) && _moveExternalMouse(e, viewport)) {
+                  _scrollExternalMouse(Offset(e.scrollDelta.dx, -e.scrollDelta.dy));
+                }
+              },
+              onPointerPanZoomStart: (e) {
+                if (_isExternalMouse(e)) _trackpadStartZoom = _zoom;
+              },
+              onPointerPanZoomUpdate: (e) => _onTrackpadUpdate(e, viewport),
               child: const SizedBox.expand(),
             ),
 

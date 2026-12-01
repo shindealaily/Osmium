@@ -379,6 +379,17 @@ class NativeBindings {
           void Function(Pointer<Void>, int)
         >('OsmiumMobile_SetMicCaptureEnabled');
 
+    releaseHeldInput = _lib.lookupFunction<
+      Void Function(Pointer<Void>, Int32),
+      void Function(Pointer<Void>, int)
+    >('OsmiumMobile_ReleaseHeldInput');
+    if (Platform.isIOS) {
+      resetPlaybackDevice = _lib.lookupFunction<
+        Void Function(Pointer<Void>),
+        void Function(Pointer<Void>)
+      >('OsmiumMobile_ResetPlaybackDevice');
+    }
+
     setTextFocusTracking = _lib
         .lookupFunction<
           Void Function(Pointer<Void>, Int32),
@@ -410,9 +421,11 @@ class NativeBindings {
 
   static NativeBindings? tryLoad() {
     if (_instance != null) return _instance;
-    if (!Platform.isAndroid) return null;
+    if (!Platform.isAndroid && !Platform.isIOS) return null;
     try {
-      final lib = DynamicLibrary.open('libosmium_mobile_engine.so');
+      final lib = Platform.isIOS
+          ? DynamicLibrary.process()
+          : DynamicLibrary.open('libosmium_mobile_engine.so');
       _instance = NativeBindings._(lib);
       return _instance;
     } catch (_) {
@@ -516,6 +529,8 @@ class NativeBindings {
   late final void Function(Pointer<Void>, int) setAudioMute;
   late final void Function(Pointer<Void>, int, int) setVirtualAudio;
   late final void Function(Pointer<Void>, int) setMicCaptureEnabled;
+  late final void Function(Pointer<Void>, int) releaseHeldInput;
+  late final void Function(Pointer<Void>)? resetPlaybackDevice;
   late final void Function(Pointer<Void>, int) setTextFocusTracking;
   late final void Function(Pointer<Void>, int) sendSystemAction;
   late final void Function(Pointer<Void>) requestIdr;

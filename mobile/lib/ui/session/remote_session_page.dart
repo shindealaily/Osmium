@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/input/hid_key_map.dart';
 import '../../core/models/account_models.dart';
 import '../../core/models/osmium_settings.dart';
 import '../../core/models/remote_session_profile.dart';
@@ -25,6 +28,7 @@ class RemoteSessionPage extends ConsumerStatefulWidget {
 class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   late final RemoteSessionController _session;
   late final SessionSignals _signals;
+  late final AppLifecycleListener? _lifecycle;
   bool _panelOpen = false;
   KeyboardOverlayMode _keyboardMode = KeyboardOverlayMode.none;
 
@@ -48,6 +52,9 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       },
     );
     _signals = SessionSignals(_session);
+    _lifecycle = Platform.isIOS
+        ? AppLifecycleListener(onInactive: _session.releaseHeldInput)
+        : null;
 
     scheduleMicrotask(_startConnect);
   }
@@ -97,6 +104,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _signals.dispose();
     _session.dispose();
     super.dispose();
@@ -127,6 +135,10 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   }
 
   void _openPanel() {
+    if (Platform.isIOS) _session.releaseHeldInput();
+    if (Platform.isIOS && _session.pointerCaptureActive) {
+      unawaited(_session.togglePointerCapture());
+    }
     setState(() {
       _keyboardMode = KeyboardOverlayMode.none;
       _panelOpen = true;
@@ -138,10 +150,28 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   }
 
   void _setKeyboardMode(KeyboardOverlayMode mode) {
+    if (Platform.isIOS && mode != KeyboardOverlayMode.none) {
+      _session.releaseHeldInput();
+    }
     setState(() {
       if (mode != KeyboardOverlayMode.none) _panelOpen = false;
       _keyboardMode = mode;
     });
+  }
+
+  KeyEventResult _onPhysicalKey(FocusNode node, KeyEvent event) {
+    if (!Platform.isIOS ||
+        _panelOpen ||
+        _keyboardMode != KeyboardOverlayMode.none ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        _session.phase != SessionPhase.streaming ||
+        _session.viewOnly) {
+      return KeyEventResult.ignored;
+    }
+    final key = HidKeyMap.lookup(event.physicalKey.usbHidUsage);
+    if (key == null) return KeyEventResult.ignored;
+    _session.sendKey(key, event is! KeyUpEvent);
+    return KeyEventResult.handled;
   }
 
   @override
@@ -165,19 +195,27 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       child: Scaffold(
         backgroundColor: Colors.black,
         resizeToAvoidBottomInset: false,
-        body: SessionView(
-          controller: _session,
-          signals: _signals,
-          settings: settings,
-          panelOpen: _panelOpen,
-          keyboardMode: _keyboardMode,
-          onOpenPanel: _openPanel,
-          onClosePanel: _closePanel,
-          onToggleControlMode: _toggleControlMode,
-          onKeyboardModeChanged: _setKeyboardMode,
-          onSettingsChanged: _updateSettings,
-          onDisconnect: _exitSession,
-          onRetry: _startConnect,
+        body: Focus(
+          autofocus: Platform.isIOS,
+          canRequestFocus: Platform.isIOS,
+          onKeyEvent: _onPhysicalKey,
+          onFocusChange: (focused) {
+            if (Platform.isIOS && !focused) _session.releaseHeldInput();
+          },
+          child: SessionView(
+            controller: _session,
+            signals: _signals,
+            settings: settings,
+            panelOpen: _panelOpen,
+            keyboardMode: _keyboardMode,
+            onOpenPanel: _openPanel,
+            onClosePanel: _closePanel,
+            onToggleControlMode: _toggleControlMode,
+            onKeyboardModeChanged: _setKeyboardMode,
+            onSettingsChanged: _updateSettings,
+            onDisconnect: _exitSession,
+            onRetry: _startConnect,
+          ),
         ),
       ),
     );

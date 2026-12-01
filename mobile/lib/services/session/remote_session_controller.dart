@@ -252,10 +252,12 @@ class RemoteSessionController extends ChangeNotifier {
   bool get virtualSpeaker => _virtualSpeaker;
 
   bool _micEnabled = false;
+  bool _micChanging = false;
   bool get micEnabled => _micEnabled;
 
   bool _pointerCaptureActive = false;
   bool get pointerCaptureActive => _pointerCaptureActive;
+  final _iosGamepads = <int, NativeGamepadEvent>{};
 
   bool _viewOnly = false;
   bool get viewOnly => _viewOnly;
@@ -901,8 +903,8 @@ class RemoteSessionController extends ChangeNotifier {
         usedRelay = true;
       }
 
-      _setPhase(SessionPhase.startingStream, '正在启动硬件低延迟解码');
-      // Pre-create Android SurfaceProducer in parallel with tunnel authentication
+      _setPhase(SessionPhase.startingStream, '正在启动视频解码');
+      // Pre-create the platform texture in parallel with tunnel authentication
       // so zero MethodChannel latency sits between auth completion and first video frame.
       preSurfaceFuture = platformBridge.createSurface(
         width: _settings.desiredWidth,
@@ -949,7 +951,7 @@ class RemoteSessionController extends ChangeNotifier {
         return;
       }
 
-      // Step 12: Claim pre-created Android SurfaceProducer & start native streaming session
+      // Claim the pre-created platform texture before starting the native session.
       final surface = await preSurfaceFuture;
       preSurfaceFuture = null;
       if (surface == null || surface.textureId < 0 || aborted()) {
@@ -962,6 +964,12 @@ class RemoteSessionController extends ChangeNotifier {
 
       _textureId = surface.textureId;
       _surfaceHandleId = surface.surfaceHandleId;
+
+      if (Platform.isIOS && _settings.enableAudio) {
+        final audioReady = await platformBridge.setAudioSession(active: true);
+        if (aborted()) return;
+        if (!audioReady) _emitToast('无法启用 iPad 音频输出');
+      }
 
       _sessionHandle = engine.startSession(
         transport: _transportHandle!,
@@ -991,6 +999,13 @@ class RemoteSessionController extends ChangeNotifier {
 
       unawaited(platformBridge.setOrientationLock(_orientationMode));
       _setPhase(SessionPhase.streaming, '已连接');
+      if (Platform.isIOS && _settings.codecPref == VideoCodecPref.av1) {
+        unawaited(platformBridge.isHardwareAv1Supported().then((supported) {
+          if (!aborted() && supported == false) {
+            _emitToast('此设备使用 AV1 软件解码');
+          }
+        }));
+      }
     } catch (e) {
       if (!aborted()) {
         _fail('连接异常: $e');
@@ -1539,10 +1554,14 @@ class RemoteSessionController extends ChangeNotifier {
       fileTransfer: _settings.fileTransferEnabled,
     );
 
-    _auxClipSub = _auxChannel!.clipboardTextStream.listen((text) {
+    _auxClipSub = _auxChannel!.clipboardTextStream.listen((text) async {
       if (_settings.sharedClipboardEnabled && text.isNotEmpty) {
-        Clipboard.setData(ClipboardData(text: text));
-        _emitToast('已同步远端剪贴板');
+        try {
+          await Clipboard.setData(ClipboardData(text: text));
+          _emitToast('已同步远端剪贴板');
+        } on PlatformException {
+          _emitToast('无法写入系统剪贴板');
+        }
       }
     });
 
@@ -1721,23 +1740,42 @@ class RemoteSessionController extends ChangeNotifier {
           engine.sendMouseWheel(_sessionHandle, dx: dx, dy: dy);
         }
         break;
-      case NativeGamepadEvent():
-        if (!_viewOnly) {
-          engine.sendGamepad(
-            _sessionHandle,
-            controllerIndex: event.controllerIndex,
-            connected: event.connected,
-            buttonsMask: event.buttonsMask,
-            leftTrigger: event.leftTrigger,
-            rightTrigger: event.rightTrigger,
-            leftThumbX: event.leftThumbX,
-            leftThumbY: event.leftThumbY,
-            rightThumbX: event.rightThumbX,
-            rightThumbY: event.rightThumbY,
-          );
+      case NativePointerCaptureEvent(:final active):
+        _setPointerCaptureState(active);
+        break;
+      case NativeAudioDeviceEvent(:final interrupted):
+        if (_micEnabled && !_micChanging) {
+          engine.setMicCaptureEnabled(_sessionHandle, false);
+          if (!interrupted) engine.setMicCaptureEnabled(_sessionHandle, true);
         }
+        if (!interrupted) engine.resetPlaybackDevice(_sessionHandle);
+        break;
+      case NativeGamepadEvent():
+        if (Platform.isIOS) {
+          if (event.connected) {
+            _iosGamepads[event.controllerIndex] = event;
+          } else {
+            _iosGamepads.remove(event.controllerIndex);
+          }
+        }
+        if (!_viewOnly) _sendGamepadState(event, connected: event.connected);
         break;
     }
+  }
+
+  void _sendGamepadState(NativeGamepadEvent event, {required bool connected}) {
+    engine.sendGamepad(
+      _sessionHandle,
+      controllerIndex: event.controllerIndex,
+      connected: connected,
+      buttonsMask: connected ? event.buttonsMask : 0,
+      leftTrigger: connected ? event.leftTrigger : 0,
+      rightTrigger: connected ? event.rightTrigger : 0,
+      leftThumbX: connected ? event.leftThumbX : 0,
+      leftThumbY: connected ? event.leftThumbY : 0,
+      rightThumbX: connected ? event.rightThumbX : 0,
+      rightThumbY: connected ? event.rightThumbY : 0,
+    );
   }
 
   /// Sent only after the first decoded frame, mirroring Windows
@@ -1903,6 +1941,10 @@ class RemoteSessionController extends ChangeNotifier {
     );
   }
 
+  void releaseHeldInput() {
+    engine.releaseHeldInput(_sessionHandle);
+  }
+
   void tapKey(WinKeySpec key) {
     sendKey(key, true);
     Future.delayed(const Duration(milliseconds: 25), () => sendKey(key, false));
@@ -1936,7 +1978,7 @@ class RemoteSessionController extends ChangeNotifier {
         bitrateKbps: _relayWs != null
             ? next.streamBitrateKbps.clamp(1, signaling.relayBitrateLimitKbps(_sessionId))
             : next.streamBitrateKbps,
-        hdr: next.enableHdr,
+        hdr: next.enableHdr && !Platform.isIOS,
         yuv444: next.enableYuv444,
       );
     }
@@ -1972,32 +2014,63 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> toggleMicPassthrough() async {
-    if (!_micEnabled) {
-      final status = await Permission.microphone.request();
-      if (!status.isGranted) {
-        _emitToast('请授予麦克风权限');
-        return;
+    final session = _sessionHandle;
+    if (_micChanging || session == null) return;
+    _micChanging = true;
+    try {
+      final enabled = !_micEnabled;
+      if (enabled) {
+        final status = await Permission.microphone.request();
+        if (_disposed || _sessionHandle != session) return;
+        if (!status.isGranted) {
+          _emitToast('请授予麦克风权限');
+          return;
+        }
       }
+      if (!enabled) engine.setMicCaptureEnabled(session, false);
+      if (Platform.isIOS) {
+        final ready = await platformBridge.setAudioSession(
+          active: _settings.enableAudio || enabled,
+          microphone: enabled,
+        );
+        if (_disposed || _sessionHandle != session) return;
+        if (!ready) {
+          _emitToast('无法切换 iPad 音频输入或输出');
+          if (enabled) return;
+        }
+        engine.resetPlaybackDevice(session);
+      }
+      _micEnabled = enabled;
+      profile.micEnabled = enabled;
+      _saveProfile();
+      engine.setVirtualAudio(
+        session,
+        virtualSpeaker: _virtualSpeaker,
+        virtualMic: enabled,
+      );
+      if (enabled) engine.setMicCaptureEnabled(session, true);
+      notifyListeners();
+    } finally {
+      _micChanging = false;
     }
-    _micEnabled = !_micEnabled;
-    profile.micEnabled = _micEnabled;
-    _saveProfile();
-    engine.setVirtualAudio(
-      _sessionHandle,
-      virtualSpeaker: _virtualSpeaker,
-      virtualMic: _micEnabled,
-    );
-    engine.setMicCaptureEnabled(_sessionHandle, _micEnabled);
-    notifyListeners();
   }
 
   Future<void> togglePointerCapture() async {
     final next = !_pointerCaptureActive;
     final ok = await platformBridge.setPointerCapture(next);
-    _pointerCaptureActive = ok;
+    if (_disposed || _sessionHandle == null) return;
+    _setPointerCaptureState(ok);
+    if (Platform.isIOS && next && !ok) {
+      _emitToast('请在全屏窗口中连接鼠标后开启捕获');
+    }
+  }
+
+  void _setPointerCaptureState(bool active) {
+    if (_pointerCaptureActive == active) return;
+    _pointerCaptureActive = active;
     engine.setMouseMode(
       _sessionHandle,
-      mouseMode: ok ? 1 : 0,
+      mouseMode: active ? 1 : 0,
       hideHostCursor: false,
     );
     notifyListeners();
@@ -2006,6 +2079,12 @@ class RemoteSessionController extends ChangeNotifier {
   /// Stops (or resumes) sending input while keeping the picture live.
   void toggleViewOnly() {
     if (viewOnlyLocked) return;
+    if (Platform.isIOS) {
+      if (!_viewOnly) releaseHeldInput();
+      for (final pad in _iosGamepads.values) {
+        _sendGamepadState(pad, connected: _viewOnly);
+      }
+    }
     _viewOnly = !_viewOnly;
     notifyListeners();
   }
@@ -2082,8 +2161,14 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> pushLocalClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text ?? '';
+    final String text;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      text = data?.text ?? '';
+    } on PlatformException {
+      _emitToast('无法读取系统剪贴板');
+      return;
+    }
     if (text.isEmpty) {
       _emitToast('剪贴板为空');
       return;
@@ -2135,6 +2220,7 @@ class RemoteSessionController extends ChangeNotifier {
 
     await _nativeInputSub?.cancel();
     _nativeInputSub = null;
+    _iosGamepads.clear();
     await _sessionEndSub?.cancel();
     _sessionEndSub = null;
     await _relayBitrateSub?.cancel();
@@ -2217,6 +2303,7 @@ class RemoteSessionController extends ChangeNotifier {
       _surfaceHandleId = 0;
       await platformBridge.destroySurface();
     }
+    if (Platform.isIOS) await platformBridge.setAudioSession(active: false);
 
     await restoreOrientation;
     await platformBridge.setImmersiveMode(false);

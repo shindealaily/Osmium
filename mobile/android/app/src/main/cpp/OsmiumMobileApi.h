@@ -7,7 +7,11 @@ extern "C" {
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)
+#if defined(OSMIUM_MOBILE_IOS)
+#define OSMIUM_MOBILE_API __attribute__((visibility("default"), used))
+#else
 #define OSMIUM_MOBILE_API __attribute__((visibility("default")))
+#endif
 #else
 #define OSMIUM_MOBILE_API
 #endif
@@ -253,6 +257,10 @@ OSMIUM_MOBILE_API void OsmiumMobile_SetMouseMode(
 OSMIUM_MOBILE_API void OsmiumMobile_SetAudioMute(
     void* session,
     int32_t muted);
+
+#if defined(OSMIUM_MOBILE_IOS)
+OSMIUM_MOBILE_API void OsmiumMobile_ResetPlaybackDevice(void* session);
+#endif
 
 OSMIUM_MOBILE_API void OsmiumMobile_SetVirtualAudio(
     void* session,

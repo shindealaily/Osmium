@@ -1,4 +1,7 @@
 #include "AppleVideoDecoder.h"
+#if defined(OSMIUM_MOBILE_IOS)
+#include "IosSoftwareVideoDecoder.h"
+#endif
 
 #include "MobileTransport.h"
 #include "OsmiumMobileApi.h"
@@ -348,6 +351,8 @@ namespace osmium::mobile
     // -----------------------------------------------------------------------
     // Decoder
     // -----------------------------------------------------------------------
+    AppleVideoDecoder::AppleVideoDecoder() = default;
+
     AppleVideoDecoder::~AppleVideoDecoder()
     {
         Release();
@@ -373,6 +378,9 @@ namespace osmium::mobile
 
     void AppleVideoDecoder::DestroySessionLocked()
     {
+#if defined(OSMIUM_MOBILE_IOS)
+        m_Software.reset();
+#endif
         if (m_Session)
         {
             VTDecompressionSessionWaitForAsynchronousFrames(m_Session);
@@ -527,6 +535,11 @@ namespace osmium::mobile
         if (m_Session) return true;
         if (!m_Format) return false;
 
+#if defined(OSMIUM_MOBILE_IOS)
+        // VideoToolbox selects an accelerated decoder by default on iOS. Avoid
+        // the decoder-specification keys and supplemental registration used on macOS.
+        CFDictionaryRef spec = nullptr;
+#else
         const CMVideoCodecType codecType = CodecTypeFromId(frame.codecId);
         if (codecType == 'av01')
         {
@@ -540,6 +553,7 @@ namespace osmium::mobile
         const void* specValues[] = {kCFBooleanTrue};
         CFDictionaryRef spec = CFDictionaryCreate(kCFAllocatorDefault, specKeys, specValues, 1,
                                                   &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+#endif
 
         int32_t pixelFormat = kCVPixelFormatType_32BGRA;
         CFNumberRef pf = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &pixelFormat);
@@ -559,7 +573,7 @@ namespace osmium::mobile
         CFRelease(attrs);
         CFRelease(ioSurface);
         CFRelease(pf);
-        CFRelease(spec);
+        if (spec) CFRelease(spec);
         if (st != noErr || !m_Session)
         {
             LOGE("VTDecompressionSessionCreate failed (%d, codec=%u)", static_cast<int>(st), frame.codecId);
@@ -622,6 +636,41 @@ namespace osmium::mobile
         }
     }
 
+#if defined(OSMIUM_MOBILE_IOS)
+    uint32_t AppleVideoDecoder::DecodeSoftwareLocked(
+        const AssembledVideoFrame& frame, uint32_t& outDecodeTimeUs, uint64_t* outRenderedCaptureUs)
+    {
+        if (!m_Software)
+        {
+            if (!frame.isKeyFrame) return 0;
+            DestroySessionLocked();
+            auto decoder = std::make_unique<IosSoftwareVideoDecoder>();
+            if (!decoder->Open(frame.codecId))
+            {
+                m_WaitForKeyFrame.store(true, std::memory_order_relaxed);
+                return 0;
+            }
+            m_Software = std::move(decoder);
+            m_CodecId.store(frame.codecId, std::memory_order_relaxed);
+            LOGI("FFmpeg software decoder selected (codec=%u)", frame.codecId);
+        }
+        if (frame.isKeyFrame && m_WaitForKeyFrame.load(std::memory_order_relaxed)) m_Software->Flush();
+        const uint64_t start = MobileTransport::NowMicros();
+        uint64_t captureUs = 0;
+        bool error = false;
+        auto image = m_Software->Decode(frame, captureUs, error);
+        m_WaitForKeyFrame.store(error, std::memory_order_relaxed);
+        if (!image) return 0;
+        m_Width.store(static_cast<uint32_t>(CVPixelBufferGetWidth(image)), std::memory_order_relaxed);
+        m_Height.store(static_cast<uint32_t>(CVPixelBufferGetHeight(image)), std::memory_order_relaxed);
+        m_Sink->Present(image);
+        CVPixelBufferRelease(image);
+        outDecodeTimeUs = static_cast<uint32_t>(MobileTransport::NowMicros() - start);
+        if (outRenderedCaptureUs) *outRenderedCaptureUs = captureUs;
+        return 1;
+    }
+#endif
+
     uint32_t AppleVideoDecoder::DecodeAndRender(
         const AssembledVideoFrame& frame,
         uint32_t& outDecodeTimeUs,
@@ -637,6 +686,15 @@ namespace osmium::mobile
 
         if (m_WaitForKeyFrame.load(std::memory_order_relaxed) && !frame.isKeyFrame) return 0;
 
+#if defined(OSMIUM_MOBILE_IOS)
+        if (m_Software && m_CodecId.load(std::memory_order_relaxed) != frame.codecId)
+            DestroySessionLocked();
+        const auto codec = static_cast<proto::VideoCodecId>(frame.codecId);
+        static const bool av1Hardware = VTIsHardwareDecodeSupported('av01');
+        if (m_Software || (codec == proto::VideoCodecId::AV1 && !av1Hardware))
+            return DecodeSoftwareLocked(frame, outDecodeTimeUs, outRenderedCaptureUs);
+#endif
+
         std::vector<Nal> units;
         if (static_cast<proto::VideoCodecId>(frame.codecId) == proto::VideoCodecId::AV1)
         {
@@ -651,6 +709,10 @@ namespace osmium::mobile
         if (!EnsureSessionLocked(frame, units))
         {
             m_WaitForKeyFrame.store(true, std::memory_order_relaxed);
+#if defined(OSMIUM_MOBILE_IOS)
+            if (frame.isKeyFrame && m_Format && !m_Session)
+                return DecodeSoftwareLocked(frame, outDecodeTimeUs, outRenderedCaptureUs);
+#endif
             return 0;
         }
         m_WaitForKeyFrame.store(false, std::memory_order_relaxed);
@@ -751,6 +813,7 @@ extern "C"
     OSMIUM_MOBILE_API int32_t OsmiumMac_IsHardwareDecodeSupported(int32_t codecId)
     {
         const CMVideoCodecType t = osmium::mobile::CodecTypeFromId(static_cast<uint8_t>(codecId));
+#if !defined(OSMIUM_MOBILE_IOS)
         if (t == 'av01')
         {
             if (__builtin_available(macOS 11.0, *))
@@ -758,6 +821,7 @@ extern "C"
                 VTRegisterSupplementalVideoDecoderIfAvailable(t);
             }
         }
+#endif
         return VTIsHardwareDecodeSupported(t) ? 1 : 0;
     }
 }

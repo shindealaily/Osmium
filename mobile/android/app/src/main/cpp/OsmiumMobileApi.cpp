@@ -1461,6 +1461,13 @@ extern "C"
         ctx->SendMustExecuteAction(osmium::proto::AppPacketType::ControlVirtualAudio, &pkt, sizeof(pkt));
     }
 
+#if defined(OSMIUM_MOBILE_IOS)
+    void OsmiumMobile_ResetPlaybackDevice(void* session)
+    {
+        if (session) static_cast<MobileSessionContext*>(session)->audio.ResetPlaybackDevice();
+    }
+#endif
+
     void OsmiumMobile_SetMicCaptureEnabled(void* session, int32_t enabled)
     {
         if (!session) return;

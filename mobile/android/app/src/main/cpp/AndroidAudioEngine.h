@@ -53,6 +53,9 @@ namespace osmium::mobile
         void StopMicCapture();
 
         void StopAll();
+#if defined(OSMIUM_MOBILE_IOS)
+        void ResetPlaybackDevice() { m_StreamNeedsRebuild.store(true, std::memory_order_release); }
+#endif
 
     private:
         struct JitterSlot

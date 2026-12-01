@@ -500,7 +500,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         _ToggleRow(
           label: '外接鼠标捕获',
           value: ctrl.pointerCaptureActive,
-          onChanged: (_) => ctrl.togglePointerCapture(),
+          onChanged: (_) async {
+            await ctrl.togglePointerCapture();
+            if (mounted && Platform.isIOS && ctrl.pointerCaptureActive) {
+              widget.onClose();
+            }
+          },
         ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -610,11 +615,12 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             onChanged: (v) =>
                 applyVideo(s.copyWith(desiredBitrateKbps: v.round() * 1000)),
           ),
-        _ToggleRow(
-          label: 'HDR',
-          value: s.enableHdr,
-          onChanged: (v) => applyVideo(s.copyWith(enableHdr: v)),
-        ),
+        if (!Platform.isIOS)
+          _ToggleRow(
+            label: 'HDR',
+            value: s.enableHdr,
+            onChanged: (v) => applyVideo(s.copyWith(enableHdr: v)),
+          ),
         _ToggleRow(
           label: 'YUV 4:4:4',
           value: s.enableYuv444,

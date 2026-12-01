@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -628,6 +629,16 @@ class OsmiumEngine {
     _bindings?.setMicCaptureEnabled(session, enabled ? 1 : 0);
   }
 
+  void releaseHeldInput(Pointer<Void>? session) {
+    if (session == null || session == nullptr) return;
+    _bindings?.releaseHeldInput(session, 1);
+  }
+
+  void resetPlaybackDevice(Pointer<Void>? session) {
+    if (!Platform.isIOS || session == null || session == nullptr) return;
+    _bindings?.resetPlaybackDevice?.call(session);
+  }
+
   void setTextFocusTracking(Pointer<Void>? session, bool enabled) {
     if (session == null || session == nullptr) return;
     _bindings?.setTextFocusTracking(session, enabled ? 1 : 0);
@@ -662,7 +673,7 @@ class OsmiumEngine {
       ..desiredFps = s.desiredFps
       ..desiredBitrateKbps = s.streamBitrateKbps
       ..codecPreference = s.codecPref.index
-      ..enableHdr = s.enableHdr ? 1 : 0
+      ..enableHdr = s.enableHdr && !Platform.isIOS ? 1 : 0
       ..enableYuv444 = s.enableYuv444 ? 1 : 0
       ..enableAudio = s.enableAudio ? 1 : 0
       ..mouseMode =

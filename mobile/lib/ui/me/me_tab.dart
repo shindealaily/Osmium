@@ -1649,16 +1649,18 @@ class _MeTabState extends ConsumerState<MeTab> {
                                   },
                                 ),
                                 const OsmiumCardDivider(),
-                                MiuixSwitchPreference(
-                                  title: 'HDR',
-                                  startAction: const OsmiumPrefIcon(
-                                    Icons.brightness_high_rounded,
+                                if (!Platform.isIOS) ...[
+                                  MiuixSwitchPreference(
+                                    title: 'HDR',
+                                    startAction: const OsmiumPrefIcon(
+                                      Icons.brightness_high_rounded,
+                                    ),
+                                    value: s.enableHdr,
+                                    onChanged: (v) =>
+                                        _update(s.copyWith(enableHdr: v)),
                                   ),
-                                  value: s.enableHdr,
-                                  onChanged: (v) =>
-                                      _update(s.copyWith(enableHdr: v)),
-                                ),
-                                const OsmiumCardDivider(),
+                                  const OsmiumCardDivider(),
+                                ],
                                 MiuixSwitchPreference(
                                   title: 'YUV 4:4:4',
                                   startAction: const OsmiumPrefIcon(
@@ -1761,8 +1763,8 @@ class _MeTabState extends ConsumerState<MeTab> {
                               ],
                             ),
                           ),
-                          const OsmiumSectionHeader('关于'),
-                          OsmiumSurfaceCard(
+                          if (Platform.isAndroid) const OsmiumSectionHeader('关于'),
+                          if (Platform.isAndroid) OsmiumSurfaceCard(
                             child: MiuixArrowPreference(
                               title: '检查更新',
                               startAction: const OsmiumPrefIcon(

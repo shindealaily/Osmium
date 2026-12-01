@@ -46,7 +46,11 @@ class SettingsRepository {
     }
     var name = prefs.getString(_kDeviceName) ?? '';
     if (name.trim().isEmpty) {
-      name = Platform.isAndroid ? 'Android Phone' : 'Osmium Mobile';
+      name = switch (Platform.operatingSystem) {
+        'android' => 'Android Phone',
+        'ios' => 'Osmium iOS',
+        _ => 'Osmium Mobile',
+      };
       await prefs.setString(_kDeviceName, name);
     }
     return DeviceIdentity(deviceId: id, deviceName: name, deviceSecret: secret);

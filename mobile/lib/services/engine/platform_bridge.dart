@@ -40,6 +40,16 @@ class NativePointerWheelEvent extends NativeInputEvent {
   final int dy;
 }
 
+class NativePointerCaptureEvent extends NativeInputEvent {
+  const NativePointerCaptureEvent(this.active);
+  final bool active;
+}
+
+class NativeAudioDeviceEvent extends NativeInputEvent {
+  const NativeAudioDeviceEvent({required this.interrupted});
+  final bool interrupted;
+}
+
 class NativeGamepadEvent extends NativeInputEvent {
   const NativeGamepadEvent({
     required this.controllerIndex,
@@ -72,8 +82,10 @@ class PlatformBridge {
   Stream<NativeInputEvent>? _events;
   Stream<String>? _deepLinks;
 
+  bool get _supported => Platform.isAndroid || Platform.isIOS;
+
   Stream<String> get deepLinks {
-    if (!Platform.isAndroid) {
+    if (!_supported) {
       return const Stream.empty();
     }
     _deepLinks ??= _deepLinkChannel
@@ -84,7 +96,7 @@ class PlatformBridge {
   }
 
   Future<String?> getInitialDeepLink() async {
-    if (!Platform.isAndroid) return null;
+    if (!_supported) return null;
     try {
       final res = await _methodChannel.invokeMethod<String>(
         'getInitialDeepLink',
@@ -97,7 +109,7 @@ class PlatformBridge {
   }
 
   Future<bool> openExternalUrl(String url) async {
-    if (!Platform.isAndroid || url.trim().isEmpty) return false;
+    if (!_supported || url.trim().isEmpty) return false;
     try {
       return await _methodChannel.invokeMethod<bool>('openExternalUrl', {
             'url': url.trim(),
@@ -109,12 +121,12 @@ class PlatformBridge {
   }
 
   Future<int?> getAppVersionCode() async {
-    if (!Platform.isAndroid) return null;
+    if (!_supported) return null;
     return _methodChannel.invokeMethod<int>('getAppVersionCode');
   }
 
   Stream<NativeInputEvent> get events {
-    if (!Platform.isAndroid) {
+    if (!_supported) {
       return const Stream.empty();
     }
     _events ??= _eventChannel
@@ -148,6 +160,12 @@ class PlatformBridge {
           (raw['dx'] as num?)?.toInt() ?? 0,
           (raw['dy'] as num?)?.toInt() ?? 0,
         );
+      case 'pointer_capture':
+        return NativePointerCaptureEvent(raw['active'] == true);
+      case 'audio_interrupted':
+        return const NativeAudioDeviceEvent(interrupted: true);
+      case 'audio_reset':
+        return const NativeAudioDeviceEvent(interrupted: false);
       case 'gamepad':
         return NativeGamepadEvent(
           controllerIndex: (raw['controllerIndex'] as num?)?.toInt() ?? 0,
@@ -169,7 +187,7 @@ class PlatformBridge {
     int width = 1920,
     int height = 1080,
   }) async {
-    if (!Platform.isAndroid) return null;
+    if (!_supported) return null;
     try {
       final res = await _methodChannel.invokeMapMethod<String, dynamic>(
         'createSurface',
@@ -186,7 +204,7 @@ class PlatformBridge {
   }
 
   Future<void> resizeSurface({required int width, required int height}) async {
-    if (!Platform.isAndroid) return;
+    if (!_supported) return;
     try {
       await _methodChannel.invokeMethod('resizeSurface', {
         'width': width,
@@ -196,7 +214,7 @@ class PlatformBridge {
   }
 
   Future<int> rebindSurface() async {
-    if (!Platform.isAndroid) return 0;
+    if (!_supported) return 0;
     try {
       return await _methodChannel.invokeMethod<int>('rebindSurface') ?? 0;
     } catch (_) {
@@ -205,14 +223,14 @@ class PlatformBridge {
   }
 
   Future<void> destroySurface() async {
-    if (!Platform.isAndroid) return;
+    if (!_supported) return;
     try {
       await _methodChannel.invokeMethod('destroySurface');
     } catch (_) {}
   }
 
   Future<bool> setPointerCapture(bool enabled) async {
-    if (!Platform.isAndroid) return false;
+    if (!_supported) return false;
     try {
       return await _methodChannel.invokeMethod<bool>('setPointerCapture', {
             'enabled': enabled,
@@ -224,7 +242,7 @@ class PlatformBridge {
   }
 
   Future<void> setImmersiveMode(bool enabled) async {
-    if (!Platform.isAndroid) return;
+    if (!_supported) return;
     try {
       await _methodChannel.invokeMethod('setImmersiveMode', {
         'enabled': enabled,
@@ -234,7 +252,7 @@ class PlatformBridge {
 
   /// 0 = follow the system rotation setting, 1 = portrait, 2 = landscape.
   Future<void> setOrientationLock(int mode) async {
-    if (!Platform.isAndroid) return;
+    if (!_supported) return;
     try {
       await _methodChannel.invokeMethod('setOrientationLock', {'mode': mode});
     } catch (_) {}
@@ -243,7 +261,7 @@ class PlatformBridge {
   /// Center-crops and compresses raw image bytes into a 128x128 JPEG data URI
   /// within the server's avatar size limit (<= 48 KiB target, <= 64 KiB max).
   Future<String?> compressAvatar(Uint8List bytes) async {
-    if (!Platform.isAndroid || bytes.isEmpty) return null;
+    if (!_supported || bytes.isEmpty) return null;
     try {
       final res = await _methodChannel.invokeMethod<String>('compressAvatar', {
         'bytes': bytes,
@@ -252,6 +270,27 @@ class PlatformBridge {
       return res;
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<bool?> isHardwareAv1Supported() async {
+    if (!Platform.isIOS) return null;
+    try {
+      return await _methodChannel.invokeMethod<bool>('isHardwareAv1Supported');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> setAudioSession({required bool active, bool microphone = false}) async {
+    if (!Platform.isIOS) return true;
+    try {
+      return await _methodChannel.invokeMethod<bool>('setAudioSession', {
+        'active': active,
+        'microphone': microphone,
+      }) ?? false;
+    } catch (_) {
+      return false;
     }
   }
 }

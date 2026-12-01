@@ -1,0 +1,68 @@
+name: Build iPadOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      xcode_27:
+        description: Use the hosted Xcode 27 image
+        type: boolean
+        default: false
+  push:
+    paths:
+      - '.github/workflows/ios-ipa.yml'
+      - '.gitmodules'
+      - 'mobile/**'
+      - 'mac/macos/engine/AppleVideoDecoder.*'
+      - 'mac/macos/engine/compat/**'
+      - 'native/deps/opus/**'
+      - 'native/deps/sdl3/**'
+      - 'native/osmium-engine/include/**'
+      - 'scripts/*ios*.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: osmium-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unsigned-ipa:
+    runs-on: ${{ inputs.xcode_27 && 'xcode-27' || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out source and native dependencies
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Check Xcode and native build tools
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          for entry in cmake:cmake ninja:ninja meson:meson pkg-config:pkgconf pod:cocoapods; do
+            if ! command -v "${entry%%:*}" >/dev/null; then
+              brew install "${entry#*:}"
+            fi
+          done
+          flutter precache --ios
+
+      - name: Build arm64, verify exports and package unsigned IPA
+        run: bash scripts/package-ios-ipa.sh "$RUNNER_TEMP/osmium-ios-artifacts"
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Osmium-iPadOS-arm64-unsigned-${{ github.sha }}
+          path: ${{ runner.temp }}/osmium-ios-artifacts/
+          if-no-files-found: error
+          compression-level: 0
