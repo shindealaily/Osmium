@@ -12,9 +12,14 @@ output=$(cd "$output" && pwd)
 
 cd "$repo/mobile"
 flutter pub get --enforce-lockfile
-flutter build ios --release --no-codesign --no-pub
+flutter build ios --config-only --release --no-codesign --no-pub
 
-app="$PWD/build/ios/iphoneos/Runner.app"
+derived_data="$PWD/build/ios-xcode"
+xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+  -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$derived_data" \
+  ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
+
+app="$derived_data/Build/Products/Release-iphoneos/Runner.app"
 plist="$app/Info.plist"
 plutil -lint "$plist"
 executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")

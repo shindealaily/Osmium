@@ -4,7 +4,7 @@ The target is a physical arm64 iPad on iPadOS 27.2.1. The Runner deployment targ
 
 ## GitHub Actions
 
-Push this commit to a GitHub repository where you can run Actions. Changes to the iOS build inputs trigger **Build iPadOS IPA** on `macos-latest`. When the workflow is present on the default branch, **Actions → Build iPadOS IPA → Run workflow** can rerun it for a selected branch. Enable `xcode_27` in the manual run to use GitHub's Xcode 27 image. [GitHub workflow controls](https://docs.github.com/en/actions/how-tos/manage-workflow-runs) · [Hosted runner images](https://github.com/actions/runner-images#available-images)
+Push this commit to a GitHub repository where you can run Actions. Changes to the iOS build inputs trigger **Build iPadOS IPA** on `macos-latest`. Set the `OSMIUM_IOS_RUNNER` repository variable to `macos-26-intel` if arm64 runners are unavailable. The package still targets an arm64 iPad. When the workflow is present on the default branch, **Actions → Build iPadOS IPA → Run workflow** can rerun it for a selected branch. Enable `xcode_27` in the manual run to use GitHub's Xcode 27 image. [GitHub workflow controls](https://docs.github.com/en/actions/how-tos/manage-workflow-runs) · [Hosted runner images](https://github.com/actions/runner-images#available-images)
 
 Download the successful run's **Osmium-iPadOS-arm64-unsigned-…** artifact and extract the `.ipa` and `SHA256SUMS.txt`. The IPA contains `Payload/Runner.app`. The workflow checks the deployment target, iPad device family, arm64 iPhoneOS Mach-O binaries, and exports used by Dart FFI before uploading. [Downloading workflow artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
@@ -18,7 +18,7 @@ brew install cmake ninja meson pkgconf cocoapods
 bash scripts/package-ios-ipa.sh
 ```
 
-The script writes the unsigned IPA and SHA-256 checksum to `artifacts/ios/`. Pass a directory as the first argument to select a different destination. To run the unsigned build without packaging, run `flutter build ios --release --no-codesign` from `mobile/`. The Xcode build phase invokes `scripts/build-ios-engine.sh` automatically.
+The script writes the unsigned IPA and SHA-256 checksum to `artifacts/ios/`. Pass a directory as the first argument to select a different destination. The script prepares the Flutter and CocoaPods project, then runs `xcodebuild` with signing disabled. The Xcode build phase invokes `scripts/build-ios-engine.sh` automatically.
 
 ## Install on an iPad
 
