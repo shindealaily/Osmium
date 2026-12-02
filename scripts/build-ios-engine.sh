@@ -19,6 +19,7 @@ done
 
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 cc=$(xcrun --sdk iphoneos --find clang)
+cxx=$(xcrun --sdk iphoneos --find clang++)
 ar=$(xcrun --sdk iphoneos --find ar)
 ranlib=$(xcrun --sdk iphoneos --find ranlib)
 host_sdk=$(xcrun --sdk macosx --show-sdk-path)
@@ -94,10 +95,15 @@ EOF
   printf '%s\n' "$media_key" > "$prefix/.build-key"
 fi
 
+target_flags="--target=$target -isysroot \"$sdk\""
 cmake -S "$repo/mobile/ios/engine" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_SYSTEM_PROCESSOR=arm64 -DCMAKE_OSX_SYSROOT="$sdk" \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment" \
-  -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO -DOSMIUM_MEDIA_PREFIX="$prefix"
+  -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
+  -DCMAKE_OBJC_COMPILER="$cc" -DCMAKE_OBJCXX_COMPILER="$cxx" \
+  -DCMAKE_C_FLAGS="$target_flags" -DCMAKE_CXX_FLAGS="$target_flags" \
+  -DCMAKE_OBJC_FLAGS="$target_flags" -DCMAKE_OBJCXX_FLAGS="$target_flags" \
+  -DOSMIUM_MEDIA_PREFIX="$prefix"
 cmake --build "$build" --target osmium_ios_engine --parallel "$jobs"
 
 for lib in "$build"/lib/lib{osmium_ios_engine,opus,mbedcrypto,everest,p256m,SDL3}.a \

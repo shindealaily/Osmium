@@ -38,18 +38,34 @@ jobs:
           persist-credentials: false
 
       - name: Check Xcode and native build tools
+        id: xcode
         run: |
           set -euo pipefail
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          echo "sdk-build=$(xcrun --sdk iphoneos --show-sdk-build-version)" >> "$GITHUB_OUTPUT"
           for entry in cmake:cmake ninja:ninja meson:meson pkg-config:pkgconf pod:cocoapods; do
             if ! command -v "${entry%%:*}" >/dev/null; then
               brew install "${entry#*:}"
             fi
           done
 
+      - name: Restore cached iPhoneOS media libraries
+        id: media-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: mobile/build/osmium-ios/media
+          key: ios-media-${{ runner.arch }}-${{ steps.xcode.outputs.sdk-build }}-${{ hashFiles('scripts/build-ios-engine.sh') }}
+
       - name: Cross-compile the arm64 native libraries
         run: bash scripts/build-ios-engine.sh
+
+      - name: Cache the cross-compiled media libraries
+        if: ${{ always() && !cancelled() && steps.media-cache.outputs.cache-hit != 'true' && hashFiles('mobile/build/osmium-ios/media/.build-key') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: mobile/build/osmium-ios/media
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
