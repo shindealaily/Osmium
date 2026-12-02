@@ -17,6 +17,7 @@ flutter build ios --config-only --release --no-codesign --no-pub
 derived_data="$PWD/build/ios-xcode"
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$derived_data" \
+  OSMIUM_IOS_BUILD_DIR="$PWD/build/osmium-ios" \
   ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build
 
 app="$derived_data/Build/Products/Release-iphoneos/Runner.app"

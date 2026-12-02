@@ -37,13 +37,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.47.9'
-          channel: stable
-          cache: true
-
       - name: Check Xcode and native build tools
         run: |
           set -euo pipefail
@@ -54,10 +47,21 @@ jobs:
               brew install "${entry#*:}"
             fi
           done
-          flutter precache --ios
+
+      - name: Cross-compile the arm64 native libraries
+        run: bash scripts/build-ios-engine.sh
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
 
       - name: Build arm64, verify exports and package unsigned IPA
-        run: bash scripts/package-ios-ipa.sh "$RUNNER_TEMP/osmium-ios-artifacts"
+        run: |
+          flutter precache --ios
+          bash scripts/package-ios-ipa.sh "$RUNNER_TEMP/osmium-ios-artifacts"
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4

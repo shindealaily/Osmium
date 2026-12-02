@@ -21,6 +21,8 @@ sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 cc=$(xcrun --sdk iphoneos --find clang)
 ar=$(xcrun --sdk iphoneos --find ar)
 ranlib=$(xcrun --sdk iphoneos --find ranlib)
+host_sdk=$(xcrun --sdk macosx --show-sdk-path)
+host_cc=$(xcrun --sdk macosx --find clang)
 jobs=$(sysctl -n hw.logicalcpu)
 target="arm64-apple-ios$deployment"
 mkdir -p "$build"
@@ -31,7 +33,7 @@ dav1d_version=1.5.3
 dav1d_sha256=732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011
 prefix="$build/media"
 media_key=$(printf '%s\n' "$sdk" "$(xcodebuild -version)" "$target" "$ffmpeg_revision" \
-  "$dav1d_sha256" "$(shasum -a 256 "$0")" | shasum -a 256 | cut -d ' ' -f 1)
+  "$dav1d_sha256" "$(shasum -a 256 "$0" | cut -d ' ' -f 1)" | shasum -a 256 | cut -d ' ' -f 1)
 if [[ ! -f "$prefix/.build-key" || $(cat "$prefix/.build-key") != "$media_key" ]]; then
   work=$(mktemp -d "$build/media-source.XXXXXX")
   trap 'rm -rf -- "$work"' EXIT
@@ -71,15 +73,21 @@ EOF
   mkdir "$work/ffmpeg-build"
   (
     cd "$work/ffmpeg-build"
-    PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH='' "$work/ffmpeg/configure" \
+    unset SDKROOT
+    if ! PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH='' "$work/ffmpeg/configure" \
       --prefix="$prefix" --target-os=darwin --arch=aarch64 --enable-cross-compile --enable-pic \
       --cc="$cc" --ar="$ar" --ranlib="$ranlib" \
+      --host-os=darwin --host-cc="$host_cc" --host-ld="$host_cc" \
+      --host-cflags="-isysroot $host_sdk" --host-ldflags="-isysroot $host_sdk" \
       --extra-cflags="-target $target -isysroot $sdk" --extra-ldflags="-target $target -isysroot $sdk" \
       --pkg-config="$(command -v pkg-config)" --pkg-config-flags=--static \
       --enable-static --disable-shared --disable-autodetect \
       --disable-everything --disable-network --disable-programs --disable-doc \
       --disable-avdevice --disable-avfilter --disable-avformat --disable-swresample --disable-videotoolbox \
-      --enable-avcodec --enable-swscale --enable-libdav1d --enable-decoder=libdav1d,h264,hevc
+      --enable-avcodec --enable-swscale --enable-libdav1d --enable-decoder=libdav1d,h264,hevc; then
+      tail -n 180 ffbuild/config.log >&2
+      exit 1
+    fi
     make -j "$jobs"
     make install
   )
